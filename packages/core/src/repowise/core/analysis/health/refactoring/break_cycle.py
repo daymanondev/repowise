@@ -49,30 +49,44 @@ _INSIDE_LABEL = "inside one folder"
 _HERITAGE_EDGE_TYPES = frozenset({"extends", "implements"})
 
 
+def _symbol_heritage_edges(
+    graph: Any, sym_u: str, source_file: str, member_set: set[str]
+) -> set[tuple[str, str]]:
+    """Return member file edges backed by ``extends`` / ``implements`` from *sym_u*."""
+    if sym_u not in graph:
+        return set()
+    found: set[tuple[str, str]] = set()
+    for _, sym_v, d_sym in graph.out_edges(sym_u, data=True):
+        if d_sym.get("edge_type") not in _HERITAGE_EDGE_TYPES:
+            continue
+        v = graph.nodes.get(sym_v, {}).get("file_path") or file_of_symbol(sym_v)
+        if v in member_set and v != source_file:
+            found.add((source_file, v))
+    return found
+
+
+def _is_heritage_file_edge(graph: Any, u: str, v: str) -> bool:
+    """Return whether file edge ``(u, v)`` carries a persisted or in-memory heritage mark."""
+    data = graph.get_edge_data(u, v) or {}
+    if data.get("heritage"):
+        return True
+    return data.get("edge_type") == "type_use" and data.get("origin") in _HERITAGE_EDGE_TYPES
+
+
 def _uncuttable_edges(
     graph: Any, members: tuple[str, ...], edges: list[tuple[str, str]]
 ) -> set[tuple[str, str]]:
     """Return file-level edges backed by ``extends`` / ``implements`` relations."""
     member_set = set(members)
-    uncuttable: set[tuple[str, str]] = set()
+    uncuttable: set[tuple[str, str]] = {
+        (u, v) for u, v in edges if _is_heritage_file_edge(graph, u, v)
+    }
     for u in members:
         if u not in graph:
             continue
         for _, sym_u, d_def in graph.out_edges(u, data=True):
-            if d_def.get("edge_type") != "defines" or sym_u not in graph:
-                continue
-            for _, sym_v, d_sym in graph.out_edges(sym_u, data=True):
-                if d_sym.get("edge_type") not in _HERITAGE_EDGE_TYPES:
-                    continue
-                v = graph.nodes.get(sym_v, {}).get("file_path") or file_of_symbol(sym_v)
-                if v in member_set and v != u:
-                    uncuttable.add((u, v))
-    for u, v in edges:
-        data = graph.get_edge_data(u, v) or {}
-        if data.get("heritage") or (
-            data.get("edge_type") == "type_use" and data.get("origin") in _HERITAGE_EDGE_TYPES
-        ):
-            uncuttable.add((u, v))
+            if d_def.get("edge_type") == "defines":
+                uncuttable.update(_symbol_heritage_edges(graph, sym_u, u, member_set))
     return uncuttable
 
 
